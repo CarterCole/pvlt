@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use biscuit_auth::builder::Algorithm;
-use biscuit_auth::{Biscuit, KeyPair, PrivateKey};
+use biscuit_auth::{Biscuit, PrivateKey};
 use pvlt_server::tokens::{
     Claims, IssuerKeys, MAX_ATTENUATION_CHECKS, MAX_CHECK_ALTERNATIVES, MAX_QUERY_SIZE,
     MAX_REPEATS, MAX_TOKEN_LEN, TokenError, attenuate_expiry, attenuate_with_fact,
@@ -148,7 +148,7 @@ fn a_token_from_an_unregistered_issuer_or_signed_by_the_wrong_key_is_refused() {
         Err(TokenError::Rejected)
     );
     // No root key id at all.
-    let kp = KeyPair::from(&PrivateKey::from_bytes(&r.seed, Algorithm::Ed25519).unwrap());
+    let kp = PrivateKey::from_bytes(&r.seed, Algorithm::Ed25519).unwrap();
     let no_id = Biscuit::builder()
         .fact("expires(1800000100)")
         .unwrap()
@@ -197,7 +197,7 @@ fn damaged_or_nonsense_tokens_are_refused_without_a_panic() {
 #[test]
 fn required_claims_and_claim_shapes_are_checked() {
     let r = rig();
-    let kp = KeyPair::from(&PrivateKey::from_bytes(&r.seed, Algorithm::Ed25519).unwrap());
+    let kp = PrivateKey::from_bytes(&r.seed, Algorithm::Ed25519).unwrap();
     let build = |facts: &[&str]| {
         let mut b = Biscuit::builder().root_key_id(7);
         for f in facts {
@@ -351,7 +351,7 @@ mod hostile {
 /// A token whose authority block holds `code` as well as the claims a token needs. Only the issuer can write
 /// there, so it is not held to the attenuation limits, and the run limits are what bound it.
 fn with_authority(r: &Rig, code: &str) -> String {
-    let kp = KeyPair::from(&PrivateKey::from_bytes(&r.seed, Algorithm::Ed25519).unwrap());
+    let kp = PrivateKey::from_bytes(&r.seed, Algorithm::Ed25519).unwrap();
     Biscuit::builder()
         .root_key_id(7)
         .code(format!("expires({}); request_id(\"r\"); {code}", NOW + 60))
