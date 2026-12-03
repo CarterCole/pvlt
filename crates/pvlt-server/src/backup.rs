@@ -216,12 +216,16 @@ pub fn decode(bytes: &[u8], trust: &Trust) -> Result<Vec<TableDump>, BackupError
     Ok(dump)
 }
 
+// age 0.13 marks classic X25519 as deprecated in favor of post-quantum recipients. pvlt keeps it on purpose:
+// every backup needs one X25519 recipient so `pvlt restore` can read it, and existing keys must keep working.
+#[allow(deprecated)]
 /// A parsed recipient.
 enum Recipient {
     X25519(age::x25519::Recipient),
     HybridPq(Box<age::tagpq::Recipient>),
 }
 
+#[allow(deprecated)]
 fn parse_recipient(text: &str) -> Result<Recipient, BackupError> {
     let text = text.trim();
     if text.starts_with("age1tagpq") {
@@ -281,6 +285,7 @@ pub fn decrypt(cipher: &[u8], identity: &str) -> Result<Zeroizing<Vec<u8>>, Back
 }
 
 /// A new X25519 identity and its recipient: `(secret, recipient)`.
+#[allow(deprecated)]
 pub fn generate_identity() -> (Zeroizing<String>, String) {
     use age::secrecy::ExposeSecret;
     let id = age::x25519::Identity::generate();
