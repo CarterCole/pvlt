@@ -62,9 +62,7 @@ use core::time::Duration;
 use biscuit_auth::builder::{
     Algorithm, AuthorizerBuilder, Binary, BiscuitBuilder, BlockBuilder, Fact, Op, Rule, Term,
 };
-use biscuit_auth::{
-    AuthorizerLimits, Biscuit, KeyPair, PrivateKey, PublicKey, RootKeyProvider, error,
-};
+use biscuit_auth::{AuthorizerLimits, Biscuit, PrivateKey, PublicKey, RootKeyProvider, error};
 use uuid::Uuid;
 
 /// The longest token text accepted, before any parsing.
@@ -92,6 +90,9 @@ pub const MAX_FACTS: u64 = 1000;
 pub const MAX_ITERATIONS: u64 = 100;
 /// The longest the token's rules and checks may run, together, before it is refused.
 pub const MAX_TIME: Duration = Duration::from_millis(50);
+/// No separate cap on Datalog steps, as before biscuit-auth 7 added one: its default of 1000 refuses tokens well
+/// inside the fact, round and time limits above, which already bound every run.
+pub const MAX_STEPS: u64 = u64::MAX;
 
 // Attenuation limits, enforced on every block after the authority block before any Datalog runs (see the module
 // docs). A check in a later block can join only the authority block's facts and `time`: at most `MAX_REPEATS` of
@@ -112,6 +113,7 @@ fn run_limits() -> AuthorizerLimits {
         max_facts: MAX_FACTS,
         max_iterations: MAX_ITERATIONS,
         max_time: MAX_TIME,
+        max_steps: MAX_STEPS,
     }
 }
 
@@ -192,6 +194,8 @@ pub trait IssuerKeys {
 struct Provider<'a, K>(&'a K);
 
 impl<K: IssuerKeys> RootKeyProvider for Provider<'_, K> {
+    type Key = PublicKey;
+
     fn choose(&self, key_id: Option<u32>) -> Result<PublicKey, error::Format> {
         let id = key_id.ok_or(error::Format::UnknownPublicKey)?;
         let bytes = self
@@ -440,8 +444,8 @@ pub fn verify(
 
 /// An issuer's key pair, as the 32-byte Ed25519 seed and the public key.
 pub fn generate_issuer_key() -> ([u8; 32], [u8; 32]) {
-    let pair = KeyPair::new();
-    let seed = pair.private().to_bytes();
+    let pair = PrivateKey::new_with_algorithm(Algorithm::Ed25519);
+    let seed = pair.to_bytes();
     let mut s = [0u8; 32];
     if seed.len() == 32 {
         s.copy_from_slice(&seed);
@@ -463,10 +467,8 @@ pub fn public_key_of(seed: &[u8; 32]) -> Result<[u8; 32], TokenError> {
         .map_err(|_| TokenError::Invalid("public key"))
 }
 
-fn key_pair(seed: &[u8; 32]) -> Result<KeyPair, TokenError> {
-    PrivateKey::from_bytes(seed, Algorithm::Ed25519)
-        .map(|k| KeyPair::from(&k))
-        .map_err(|_| TokenError::Invalid("issuer key"))
+fn key_pair(seed: &[u8; 32]) -> Result<PrivateKey, TokenError> {
+    PrivateKey::from_bytes(seed, Algorithm::Ed25519).map_err(|_| TokenError::Invalid("issuer key"))
 }
 
 fn add(b: BiscuitBuilder, name: &str, term: Term) -> Result<BiscuitBuilder, TokenError> {

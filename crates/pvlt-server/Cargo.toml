@@ -23,8 +23,8 @@ dev-insecure = ["pvlt-core/dev-insecure"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "json", "query"] }
-age = { version = "0.12", default-features = false }
-biscuit-auth = "6"
+age = { version = "0.13", default-features = false, features = ["legacy"] }
+biscuit-auth = "=7.0.0-alpha.4"
 futures = "0.3"
 object_store = { version = "0.14", default-features = false, features = ["aws", "fs"] }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "migrate", "macros", "uuid", "time", "json"] }
