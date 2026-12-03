@@ -33,4 +33,9 @@ services:
       PVLT_TLS_KEY: /secrets/key.pem
       PVLT_ADMIN_LISTEN: 0.0.0.0:8444
       PVLT_ADMIN_TOKENS_FILE: /secrets/admins
+      # Telemetry (docs/telemetry.md): traces, metrics and logs over OTLP/HTTP to a collector. Off by default.
+      # PVLT_TELEMETRY_ENABLED: "true"
+      # PVLT_TELEMETRY_OTLP_ENDPOINT: http://otel-collector:4318   # /v1/traces, /v1/metrics, /v1/logs appended
+      # PVLT_TELEMETRY_SERVICE_NAME: pvlt-server
+      # PVLT_TELEMETRY_SAMPLE_RATIO: "1.0"                         # traces only; 0 to 1
 volumes: { pgdata: {}, objects: {} }

@@ -22,7 +22,7 @@ default = []
 dev-insecure = ["pvlt-core/dev-insecure"]
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "json", "query"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "json", "query", "matched-path"] }
 age = { version = "0.12", default-features = false }
 biscuit-auth = "6"
 futures = "0.3"
@@ -50,6 +50,14 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# OpenTelemetry export over OTLP/HTTP (docs/telemetry.md). Nothing is built or sent unless it is turned on.
+opentelemetry = "0.32"
+opentelemetry_sdk = { version = "0.32", features = ["rt-tokio", "metrics", "logs"] }
+opentelemetry-otlp = { version = "0.32", default-features = false, features = [
+    "http-proto", "reqwest-blocking-client", "trace", "metrics", "logs",
+] }
+opentelemetry-appender-tracing = "0.32"
+tracing-opentelemetry = "0.33"
 uuid = { version = "1", features = ["serde"] }
 zeroize = "1.8"
 time = { version = "0.3", default-features = false, features = ["std"] }
@@ -57,6 +65,7 @@ aws-config = { version = "1.8", default-features = false, features = ["behavior-
 aws-sdk-kms = { version = "1.111", default-features = false, features = ["default-https-client", "rt-tokio"] }
 
 [dev-dependencies]
+opentelemetry_sdk = { version = "0.32", features = ["testing"] }
 rcgen = "0.14"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 

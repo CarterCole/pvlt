@@ -363,6 +363,7 @@ impl OpvHttp {
         let res = self
             .client
             .get(format!("{}/api/v1/facts/{id}", self.base))
+            .headers(crate::telemetry::trace_headers())
             .header("X-OPV-GRANT-TOKEN", self.token.as_str())
             .send()
             .await
@@ -439,6 +440,7 @@ impl Target for VaultHttp {
         let res = self
             .client
             .post(format!("{}/v2/admin/import/fact", self.admin_base))
+            .headers(crate::telemetry::trace_headers())
             .header(
                 "Authorization",
                 format!("Bearer {}", self.admin_token.as_str()),

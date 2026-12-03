@@ -41,6 +41,7 @@ All from the environment. A secret is a file named by `NAME_FILE`; a default bui
 | `PVLT_SWEEP_INTERVAL_SECS` (3600), `PVLT_SWEEP_GRACE_SECS` (3600) | the orphan-object sweeper |
 | `PVLT_KMS_KEY_ID` | enables auto-unseal: an AWS KMS key ARN or alias (see "Auto-unseal") |
 | `PVLT_KMS_REGION`, `PVLT_KMS_ENDPOINT`, `PVLT_KMS_ALLOW_HTTP` | the KMS region (default: the AWS SDK's), an endpoint override (a VPC endpoint), and `true` to allow a plain `http://` endpoint on a private network. Credentials come from the AWS default chain (instance, task or web-identity role). |
+| `PVLT_TELEMETRY_ENABLED=true` | exports traces, metrics and logs over OTLP/HTTP; `PVLT_TELEMETRY_OTLP_ENDPOINT` (`http://localhost:4318`), `PVLT_TELEMETRY_SERVICE_NAME` (`pvlt-server`), `PVLT_TELEMETRY_SAMPLE_RATIO` (1.0). Off by default. See [telemetry.md](telemetry.md). |
 | `PVLT_SCRATCH_DATABASE_URL_FILE` | an empty database, only for `pvlt scrub-backup` (or `PVLT_SCRATCH_DATABASE_URL`, with the same password rule) |
 
 **Use a separate ledger bucket.** The ledger is what makes a shred survive restoring an old backup, so it must be

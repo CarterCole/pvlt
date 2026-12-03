@@ -552,6 +552,7 @@ impl PgStore {
 
     /// Applies any schema migrations that have not run. Safe to call on every start and from several
     /// instances at once: the migrator takes a lock.
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.migrate", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "migrate"))]
     pub async fn migrate(&self) -> Result<(), StoreError> {
         sqlx::migrate!("./migrations")
             .run(&self.pool)
@@ -561,6 +562,7 @@ impl PgStore {
 }
 
 impl KeyStore for PgStore {
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.ping", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "ping"))]
     async fn ping(&self) -> Result<(), StoreError> {
         sqlx::query("SELECT 1")
             .execute(&self.pool)
@@ -569,6 +571,7 @@ impl KeyStore for PgStore {
             .map_err(backend)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.seal_config", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "seal_config"))]
     async fn seal_config(&self) -> Result<Option<SealConfig>, StoreError> {
         let row = sqlx::query(
             "SELECT root_key_id, root_key_version, wrapped_root, mode, shamir_threshold, shamir_shares, \
@@ -580,6 +583,7 @@ impl KeyStore for PgStore {
         row.as_ref().map(seal_config_from).transpose()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.init_seal_config", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "init_seal_config"))]
     async fn init_seal_config(&self, config: &SealConfig) -> Result<(), StoreError> {
         #[allow(clippy::type_complexity)]
         let (mode, threshold, shares, m_kib, t_cost, p_cost, salt): (
@@ -642,6 +646,7 @@ impl KeyStore for PgStore {
         }
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.create_domain", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "create_domain"))]
     async fn create_domain(
         &self,
         domain_id: &Id,
@@ -668,6 +673,7 @@ impl KeyStore for PgStore {
         }
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.domain", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "domain"))]
     async fn domain(&self, domain_id: &Id) -> Result<DomainRecord, StoreError> {
         let row = sqlx::query(
             "SELECT state, kek_version, wrapped_kek, bik_version, wrapped_bik, bix_version, wrapped_bix, created_at \
@@ -681,6 +687,7 @@ impl KeyStore for PgStore {
         domain_from(&row, domain_id, "")
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.subject_key", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "subject_key"))]
     async fn subject_key(
         &self,
         domain_id: &Id,
@@ -700,6 +707,7 @@ impl KeyStore for PgStore {
             .transpose()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.get_or_insert_subject_key", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "get_or_insert_subject_key"))]
     async fn get_or_insert_subject_key(
         &self,
         new: &NewSubjectKey,
@@ -723,6 +731,7 @@ impl KeyStore for PgStore {
             .ok_or(StoreError::Corrupt("subject key vanished"))
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.shred_subject_key", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "shred_subject_key"))]
     async fn shred_subject_key(
         &self,
         domain_id: &Id,
@@ -763,10 +772,12 @@ impl KeyStore for PgStore {
         Ok(ShredSubject::Shredded)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.insert_fact", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "insert_fact"))]
     async fn insert_fact(&self, fact: &NewFact) -> Result<(), StoreError> {
         self.insert_facts(core::slice::from_ref(fact)).await
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.insert_facts", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "insert_facts"))]
     async fn insert_facts(&self, facts: &[NewFact]) -> Result<(), StoreError> {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         for fact in facts {
@@ -775,6 +786,7 @@ impl KeyStore for PgStore {
         tx.commit().await.map_err(backend)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.fact_for_read", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "fact_for_read"))]
     async fn fact_for_read(
         &self,
         domain_id: &Id,
@@ -818,6 +830,7 @@ impl KeyStore for PgStore {
         })
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.shred_fact", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "shred_fact"))]
     async fn shred_fact(&self, domain_id: &Id, fact_id: &FactId) -> Result<ShredFact, StoreError> {
         let mut tx = self.pool.begin().await.map_err(backend)?;
         let Some(row) = sqlx::query(
@@ -852,6 +865,7 @@ impl KeyStore for PgStore {
         Ok(ShredFact::Shredded { object_id })
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.live_object_ids", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "live_object_ids"))]
     async fn live_object_ids(
         &self,
         domain_id: &Id,
@@ -874,6 +888,7 @@ impl KeyStore for PgStore {
             .collect()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.list_domains", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "list_domains"))]
     async fn list_domains(&self) -> Result<Vec<Id>, StoreError> {
         sqlx::query("SELECT domain_id FROM domains ORDER BY domain_id")
             .fetch_all(&self.pool)
@@ -884,6 +899,7 @@ impl KeyStore for PgStore {
             .collect()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.sign_key", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "sign_key"))]
     async fn sign_key(
         &self,
         domain_id: &Id,
@@ -910,6 +926,7 @@ impl KeyStore for PgStore {
         .transpose()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.get_or_insert_sign_key", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "get_or_insert_sign_key"))]
     async fn get_or_insert_sign_key(
         &self,
         domain_id: &Id,
@@ -933,6 +950,7 @@ impl KeyStore for PgStore {
             .ok_or(StoreError::NotFound)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.ledger_head", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "ledger_head"))]
     async fn ledger_head(&self, domain_id: &Id) -> Result<Option<LedgerHead>, StoreError> {
         let row = sqlx::query(
             "SELECT seq, entry_hash FROM ledger WHERE domain_id = $1 ORDER BY seq DESC LIMIT 1",
@@ -950,6 +968,7 @@ impl KeyStore for PgStore {
         .transpose()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.ledger_records", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "ledger_records"))]
     async fn ledger_records(
         &self,
         domain_id: &Id,
@@ -969,6 +988,7 @@ impl KeyStore for PgStore {
         .collect()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.ledger_unpublished", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "ledger_unpublished"))]
     async fn ledger_unpublished(&self, domain_id: &Id) -> Result<Vec<LedgerRecord>, StoreError> {
         sqlx::query(
             "SELECT seq, entry_hash, line, published FROM ledger \
@@ -983,6 +1003,7 @@ impl KeyStore for PgStore {
         .collect()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.ledger_mark_published", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "ledger_mark_published"))]
     async fn ledger_mark_published(&self, domain_id: &Id, seq: u64) -> Result<(), StoreError> {
         let done =
             sqlx::query("UPDATE ledger SET published = true WHERE domain_id = $1 AND seq = $2")
@@ -997,6 +1018,7 @@ impl KeyStore for PgStore {
         Ok(())
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.apply_shred", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "apply_shred"))]
     async fn apply_shred(
         &self,
         domain_id: &Id,
@@ -1147,6 +1169,7 @@ impl KeyStore for PgStore {
         Ok(destroyed)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.replay_entry", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "replay_entry"))]
     async fn replay_entry(
         &self,
         domain_id: &Id,
@@ -1216,6 +1239,7 @@ impl KeyStore for PgStore {
         tx.commit().await.map_err(backend)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.active_facts_in_scope", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "active_facts_in_scope"))]
     async fn active_facts_in_scope(
         &self,
         domain_id: &Id,
@@ -1240,6 +1264,7 @@ impl KeyStore for PgStore {
         .collect()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.subject_facts", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "subject_facts"))]
     async fn subject_facts(
         &self,
         domain_id: &Id,
@@ -1287,6 +1312,7 @@ impl KeyStore for PgStore {
         .collect()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.subject_active_versions", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "subject_active_versions"))]
     async fn subject_active_versions(
         &self,
         domain_id: &Id,
@@ -1314,6 +1340,7 @@ impl KeyStore for PgStore {
         Ok(Some((bik, active)))
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.due_facts", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "due_facts"))]
     async fn due_facts(&self, domain_id: &Id, limit: u32) -> Result<Vec<DueFact>, StoreError> {
         sqlx::query(
             "SELECT fact_id, object_id FROM facts \
@@ -1336,6 +1363,7 @@ impl KeyStore for PgStore {
         .collect()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.set_legal_hold", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "set_legal_hold"))]
     async fn set_legal_hold(
         &self,
         domain_id: &Id,
@@ -1357,6 +1385,7 @@ impl KeyStore for PgStore {
         self.missing_or_shredded(domain_id, fact_id).await
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.rebind_scope", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "rebind_scope"))]
     async fn rebind_scope(
         &self,
         domain_id: &Id,
@@ -1380,6 +1409,7 @@ impl KeyStore for PgStore {
         }
         self.missing_or_shredded(domain_id, fact_id).await
     }
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.audit_head", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "audit_head"))]
     async fn audit_head(&self, domain_id: &Id) -> Result<Option<LedgerHead>, StoreError> {
         let row = sqlx::query(
             "SELECT seq, entry_hash FROM audit WHERE domain_id = $1 ORDER BY seq DESC LIMIT 1",
@@ -1397,6 +1427,7 @@ impl KeyStore for PgStore {
         .transpose()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.append_audit", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "append_audit"))]
     async fn append_audit(
         &self,
         domain_id: &Id,
@@ -1459,6 +1490,7 @@ impl KeyStore for PgStore {
         tx.commit().await.map_err(backend)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.audit_records", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "audit_records"))]
     async fn audit_records(
         &self,
         domain_id: &Id,
@@ -1479,6 +1511,7 @@ impl KeyStore for PgStore {
         .collect()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.audit_query", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "audit_query"))]
     async fn audit_query(
         &self,
         domain_id: &Id,
@@ -1513,6 +1546,7 @@ impl KeyStore for PgStore {
         .collect()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.insert_blob", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "insert_blob"))]
     async fn insert_blob(
         &self,
         fact: &NewFact,
@@ -1525,6 +1559,7 @@ impl KeyStore for PgStore {
         tx.commit().await.map_err(backend)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.complete_blob", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "complete_blob"))]
     async fn complete_blob(&self, domain_id: &Id, fact_id: &FactId) -> Result<(), StoreError> {
         let done = sqlx::query(
             "UPDATE facts SET ready = true, expires_at = blob_expires_at \
@@ -1550,6 +1585,7 @@ impl KeyStore for PgStore {
         })
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.issuers", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "issuers"))]
     async fn issuers(&self) -> Result<Vec<IssuerRecord>, StoreError> {
         sqlx::query("SELECT key_id, name, public_key, roles, enabled FROM issuers ORDER BY key_id")
             .fetch_all(&self.pool)
@@ -1560,6 +1596,7 @@ impl KeyStore for PgStore {
             .collect()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.create_issuer", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "create_issuer"))]
     async fn create_issuer(
         &self,
         name: &str,
@@ -1585,6 +1622,7 @@ impl KeyStore for PgStore {
         issuer_from(&row)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.set_issuer_enabled", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "set_issuer_enabled"))]
     async fn set_issuer_enabled(&self, key_id: u32, enabled: bool) -> Result<(), StoreError> {
         let done = sqlx::query("UPDATE issuers SET enabled = $2 WHERE key_id = $1")
             .bind(i32::try_from(key_id).map_err(|_| StoreError::NotFound)?)
@@ -1598,6 +1636,7 @@ impl KeyStore for PgStore {
         Ok(())
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.current_policy", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "current_policy"))]
     async fn current_policy(&self) -> Result<Option<PolicyRecord>, StoreError> {
         let row = sqlx::query(
             "SELECT version, doc, hash, created_by FROM policies ORDER BY version DESC LIMIT 1",
@@ -1616,6 +1655,7 @@ impl KeyStore for PgStore {
         .transpose()
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.put_policy", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "put_policy"))]
     async fn put_policy(
         &self,
         json: &[u8],
@@ -1639,6 +1679,7 @@ impl KeyStore for PgStore {
         })
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.create_approval", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "create_approval"))]
     async fn create_approval(&self, new: &NewApproval) -> Result<ApprovalRecord, StoreError> {
         let row = sqlx::query(
             "INSERT INTO approvals (id, domain_id, fact_id, requested_by, approved_by, approved_at, \
@@ -1665,6 +1706,7 @@ impl KeyStore for PgStore {
         approval_from(&row)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.approve", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "approve"))]
     async fn approve(
         &self,
         id: &Uuid,
@@ -1706,6 +1748,7 @@ impl KeyStore for PgStore {
         })
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.consume_approval", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "consume_approval"))]
     async fn consume_approval(
         &self,
         domain_id: &Id,
@@ -1734,6 +1777,7 @@ impl KeyStore for PgStore {
         Ok(())
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.create_admin_change", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "create_admin_change"))]
     async fn create_admin_change(
         &self,
         new: &NewAdminChange,
@@ -1759,6 +1803,7 @@ impl KeyStore for PgStore {
         admin_change_from(&row)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.admin_change", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "admin_change"))]
     async fn admin_change(&self, id: &Uuid) -> Result<AdminChangeRecord, StoreError> {
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ADMIN_CHANGE_COLUMNS} FROM admin_changes WHERE id = $1"
@@ -1771,6 +1816,7 @@ impl KeyStore for PgStore {
         admin_change_from(&row)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.approve_admin_change", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "approve_admin_change"))]
     async fn approve_admin_change(
         &self,
         id: &Uuid,
@@ -1827,6 +1873,7 @@ pub struct KmsSeal {
 
 impl PgStore {
     /// The stored auto-unseal record, if the vault was enrolled.
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.kms_seal", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "kms_seal"))]
     pub async fn kms_seal(&self) -> Result<Option<KmsSeal>, StoreError> {
         let row = sqlx::query("SELECT root_key_id, provider, key_id, wrapped FROM seal_kms")
             .fetch_optional(&self.pool)
@@ -1844,6 +1891,7 @@ impl PgStore {
     }
 
     /// Stores the auto-unseal record, replacing an earlier one (enrolling again with another KMS key).
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.set_kms_seal", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "set_kms_seal"))]
     pub async fn set_kms_seal(&self, seal: &KmsSeal) -> Result<(), StoreError> {
         sqlx::query(
             "INSERT INTO seal_kms (root_key_id, provider, key_id, wrapped) VALUES ($1, $2, $3, $4) \
@@ -1862,6 +1910,7 @@ impl PgStore {
     }
 
     /// Removes the auto-unseal record. Returns whether there was one.
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.clear_kms_seal", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "clear_kms_seal"))]
     pub async fn clear_kms_seal(&self) -> Result<bool, StoreError> {
         let done = sqlx::query("DELETE FROM seal_kms")
             .execute(&self.pool)
@@ -1873,6 +1922,7 @@ impl PgStore {
 
 impl PgStore {
     /// Why an update of an active fact touched nothing: there is no such fact, or it is shredded.
+    #[tracing::instrument(target = "pvlt_otel", name = "pg.missing_or_shredded", skip_all, fields(otel.kind = "client", db.system = "postgresql", db.operation = "missing_or_shredded"))]
     async fn missing_or_shredded(
         &self,
         domain_id: &Id,

@@ -226,6 +226,8 @@ impl UnsealKms for AwsKms {
         &self.key_id
     }
 
+    // skip_all: the arguments are the unseal key or its wrapped form, and the encryption context.
+    #[tracing::instrument(target = "pvlt_otel", name = "kms.encrypt", skip_all, fields(otel.kind = "client", rpc.system = "aws-api", rpc.service = "KMS", rpc.method = "Encrypt"))]
     async fn encrypt(
         &self,
         plaintext: &[u8],
@@ -247,6 +249,8 @@ impl UnsealKms for AwsKms {
             .ok_or_else(|| KmsError::new("the KMS returned no ciphertext", ""))
     }
 
+    // skip_all: the arguments are the unseal key or its wrapped form, and the encryption context.
+    #[tracing::instrument(target = "pvlt_otel", name = "kms.decrypt", skip_all, fields(otel.kind = "client", rpc.system = "aws-api", rpc.service = "KMS", rpc.method = "Decrypt"))]
     async fn decrypt(
         &self,
         wrapped: &[u8],

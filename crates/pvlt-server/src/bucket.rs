@@ -131,6 +131,7 @@ fn to_time(t: i64) -> OffsetDateTime {
 }
 
 impl ObjectStore for Bucket {
+    #[tracing::instrument(target = "pvlt_otel", name = "objects.ping", skip_all, fields(otel.kind = "client", pvlt.object_store.operation = "ping"))]
     async fn ping(&self) -> Result<(), ObjectError> {
         // A read of a key that is never written: "not found" proves the bucket answered and we may read it.
         match self.inner.head(&Path::from("v1/.ping")).await {
@@ -139,6 +140,7 @@ impl ObjectStore for Bucket {
         }
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "objects.put_path", skip_all, fields(otel.kind = "client", pvlt.object_store.operation = "put_path"))]
     async fn put_path(&self, path: &str, bytes: Vec<u8>) -> Result<(), ObjectError> {
         self.inner
             .put(&Path::from(path), PutPayload::from(bytes))
@@ -147,6 +149,7 @@ impl ObjectStore for Bucket {
             .map_err(err)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "objects.get_path", skip_all, fields(otel.kind = "client", pvlt.object_store.operation = "get_path"))]
     async fn get_path(&self, path: &str) -> Result<Option<Vec<u8>>, ObjectError> {
         match self.inner.get(&Path::from(path)).await {
             Ok(got) => Ok(Some(got.bytes().await.map_err(err)?.to_vec())),
@@ -155,6 +158,7 @@ impl ObjectStore for Bucket {
         }
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "objects.delete_path", skip_all, fields(otel.kind = "client", pvlt.object_store.operation = "delete_path"))]
     async fn delete_path(&self, path: &str) -> Result<(), ObjectError> {
         match self.inner.delete(&Path::from(path)).await {
             Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
@@ -162,6 +166,7 @@ impl ObjectStore for Bucket {
         }
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "objects.head_path", skip_all, fields(otel.kind = "client", pvlt.object_store.operation = "head_path"))]
     async fn head_path(&self, path: &str) -> Result<Option<u64>, ObjectError> {
         match self.inner.head(&Path::from(path)).await {
             Ok(meta) => Ok(Some(meta.size)),
@@ -170,6 +175,7 @@ impl ObjectStore for Bucket {
         }
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "objects.get_range", skip_all, fields(otel.kind = "client", pvlt.object_store.operation = "get_range"))]
     async fn get_range(
         &self,
         path: &str,
@@ -193,6 +199,7 @@ impl ObjectStore for Bucket {
             .map_err(err)
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "objects.presign_put", skip_all, fields(otel.kind = "client", pvlt.object_store.operation = "presign_put"))]
     async fn presign_put(
         &self,
         path: &str,
@@ -202,6 +209,7 @@ impl ObjectStore for Bucket {
             .await
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "objects.presign_get", skip_all, fields(otel.kind = "client", pvlt.object_store.operation = "presign_get"))]
     async fn presign_get(
         &self,
         path: &str,
@@ -211,6 +219,7 @@ impl ObjectStore for Bucket {
             .await
     }
 
+    #[tracing::instrument(target = "pvlt_otel", name = "objects.list_prefix", skip_all, fields(otel.kind = "client", pvlt.object_store.operation = "list_prefix"))]
     async fn list_prefix(&self, prefix: &str) -> Result<Vec<(String, ObjectInfo)>, ObjectError> {
         let metas: Vec<object_store::ObjectMeta> = self
             .inner

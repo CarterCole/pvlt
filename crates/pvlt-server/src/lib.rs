@@ -10,6 +10,7 @@
 //! * [`bucket`]: the S3-compatible, directory or in-memory object store.
 //! * [`tokens`]: Biscuit token verification and minting.
 //! * [`tls`]: the listener. TLS 1.3 only; a plaintext listener exists only in a `dev-insecure` build.
+//! * [`telemetry`]: OpenTelemetry export of traces, metrics and logs (off by default).
 //!
 //! Two ways in: the deprecated `/api/v1` with one static token (a fixed principal, governed by the policy's
 //! `compat` role if it has one), and `/v2` with delegated tokens checked against registered issuers and the
@@ -29,6 +30,7 @@ pub mod kms;
 pub mod pg;
 pub mod routes;
 pub mod secret;
+pub mod telemetry;
 pub mod tls;
 pub mod tokens;
 pub mod tools;

@@ -240,6 +240,48 @@ impl Env {
         }))
     }
 
+    /// The OpenTelemetry settings (`PVLT_TELEMETRY_*`, falling back to the standard `OTEL_*` variables). Read on
+    /// their own, before anything else, because they decide how logging is set up. Off unless
+    /// `PVLT_TELEMETRY_ENABLED=true`; `OTEL_SDK_DISABLED=true` turns it off whatever else is set.
+    pub fn telemetry(&self) -> Result<TelemetryConfig, ConfigError> {
+        // The OpenTelemetry spec reads only a case-insensitive `true` here and ignores anything else.
+        let sdk_disabled = self
+            .get("OTEL_SDK_DISABLED")
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        // Off, nothing else is read: a malformed `OTEL_*` variable meant for another program changes nothing.
+        if !self.flag("PVLT_TELEMETRY_ENABLED")? || sdk_disabled {
+            return Ok(TelemetryConfig::default());
+        }
+        let endpoint = self
+            .get("PVLT_TELEMETRY_OTLP_ENDPOINT")
+            .or_else(|| self.get("OTEL_EXPORTER_OTLP_ENDPOINT"))
+            .unwrap_or(DEFAULT_OTLP_ENDPOINT);
+        if !(endpoint.starts_with("http://") || endpoint.starts_with("https://")) {
+            return Err(bad(
+                "PVLT_TELEMETRY_OTLP_ENDPOINT must be an http:// or https:// URL (the OTLP/HTTP base, e.g. \
+                 http://localhost:4318)",
+            ));
+        }
+        let sample_ratio = match self.get("PVLT_TELEMETRY_SAMPLE_RATIO") {
+            None => 1.0,
+            Some(v) => v
+                .parse::<f64>()
+                .ok()
+                .filter(|r| (0.0..=1.0).contains(r))
+                .ok_or_else(|| bad("PVLT_TELEMETRY_SAMPLE_RATIO must be a number from 0 to 1"))?,
+        };
+        Ok(TelemetryConfig {
+            enabled: true,
+            otlp_endpoint: endpoint.to_owned(),
+            service_name: self
+                .get("PVLT_TELEMETRY_SERVICE_NAME")
+                .or_else(|| self.get("OTEL_SERVICE_NAME"))
+                .unwrap_or(DEFAULT_SERVICE_NAME)
+                .to_owned(),
+            sample_ratio,
+        })
+    }
+
     fn flag(&self, name: &str) -> Result<bool, ConfigError> {
         self.flag_or(name, false)
     }
@@ -255,6 +297,37 @@ impl Env {
 }
 
 const INSECURE: bool = cfg!(feature = "dev-insecure");
+
+/// Where OTLP/HTTP goes when nothing says otherwise: a collector on the same host.
+pub const DEFAULT_OTLP_ENDPOINT: &str = "http://localhost:4318";
+
+/// The `service.name` when nothing says otherwise.
+pub const DEFAULT_SERVICE_NAME: &str = "pvlt-server";
+
+/// OpenTelemetry export of traces, metrics and logs over OTLP/HTTP (docs/telemetry.md).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TelemetryConfig {
+    /// Whether anything is exported. Off by default; off, logging is exactly what it was without this.
+    pub enabled: bool,
+    /// The OTLP/HTTP base URL; `/v1/traces`, `/v1/metrics` and `/v1/logs` are appended.
+    pub otlp_endpoint: String,
+    /// The `service.name` resource attribute.
+    pub service_name: String,
+    /// The fraction of new traces kept, 0 to 1. A trace a caller started keeps the caller's decision.
+    pub sample_ratio: f64,
+}
+
+impl Default for TelemetryConfig {
+    /// Off, with the defaults it would use if turned on.
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            otlp_endpoint: DEFAULT_OTLP_ENDPOINT.to_owned(),
+            service_name: DEFAULT_SERVICE_NAME.to_owned(),
+            sample_ratio: 1.0,
+        }
+    }
+}
 
 /// The shortest static token accepted: the compat token and every admin token.
 pub const MIN_TOKEN_LEN: usize = 16;
@@ -685,6 +758,66 @@ mod tests {
         let c = Config::load(&env(&dev)).unwrap();
         assert!(matches!(c.storage, Storage::Directory(_)));
         assert_eq!(c.insecure_listen.map(|a| a.port()), Some(9));
+    }
+
+    #[test]
+    fn telemetry_is_off_by_default_and_reads_its_own_and_the_standard_variables() {
+        let off = Env::from_pairs(&[]).telemetry().unwrap();
+        assert_eq!(off, TelemetryConfig::default());
+        assert_eq!(
+            (off.otlp_endpoint.as_str(), off.service_name.as_str()),
+            ("http://localhost:4318", "pvlt-server")
+        );
+
+        let standard = Env::from_pairs(&[
+            ("PVLT_TELEMETRY_ENABLED", "true"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318"),
+            ("OTEL_SERVICE_NAME", "vault-a"),
+        ])
+        .telemetry()
+        .unwrap();
+        assert!(standard.enabled);
+        assert_eq!(standard.otlp_endpoint, "http://collector:4318");
+        assert_eq!(standard.service_name, "vault-a");
+
+        let own_wins = Env::from_pairs(&[
+            ("PVLT_TELEMETRY_ENABLED", "1"),
+            ("PVLT_TELEMETRY_OTLP_ENDPOINT", "https://otel.internal"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318"),
+            ("PVLT_TELEMETRY_SAMPLE_RATIO", "0.25"),
+        ])
+        .telemetry()
+        .unwrap();
+        assert_eq!(own_wins.otlp_endpoint, "https://otel.internal");
+        assert!((own_wins.sample_ratio - 0.25).abs() < f64::EPSILON);
+
+        let disabled = Env::from_pairs(&[
+            ("PVLT_TELEMETRY_ENABLED", "true"),
+            ("OTEL_SDK_DISABLED", "true"),
+        ])
+        .telemetry()
+        .unwrap();
+        assert!(!disabled.enabled);
+
+        for (name, value) in [
+            ("PVLT_TELEMETRY_SAMPLE_RATIO", "1.5"),
+            ("PVLT_TELEMETRY_SAMPLE_RATIO", "half"),
+            ("PVLT_TELEMETRY_OTLP_ENDPOINT", "collector:4318"),
+        ] {
+            let err = Env::from_pairs(&[(name, value), ("PVLT_TELEMETRY_ENABLED", "true")])
+                .telemetry()
+                .unwrap_err();
+            assert!(err.0.contains(name), "{err}");
+            // Off, the rest is not even read.
+            assert_eq!(
+                Env::from_pairs(&[(name, value)]).telemetry().unwrap(),
+                TelemetryConfig::default()
+            );
+        }
+        let err = Env::from_pairs(&[("PVLT_TELEMETRY_ENABLED", "yes")])
+            .telemetry()
+            .unwrap_err();
+        assert!(err.0.contains("PVLT_TELEMETRY_ENABLED"), "{err}");
     }
 
     #[test]

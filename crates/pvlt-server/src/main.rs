@@ -13,11 +13,11 @@ use pvlt_core::store::{KeyStore, StoreError};
 use pvlt_mem::{Arena, LockPolicy, harden_process};
 use pvlt_server::app::{Admin, App, Token};
 use pvlt_server::bucket::Bucket;
-use pvlt_server::config::{Config, Env, Storage};
+use pvlt_server::config::{Config, Env, Storage, TelemetryConfig};
 use pvlt_server::kms::{self, AwsKms, UnsealKms};
 use pvlt_server::pg::PgStore;
 use pvlt_server::tls::{Transport, load_tls, serve, stop_signal};
-use pvlt_server::{INSECURE_BUILD, admin, backup, routes, tools};
+use pvlt_server::{INSECURE_BUILD, admin, backup, routes, telemetry, tools};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -33,6 +33,7 @@ impl Auditor for LogAuditor {
             fact_id = e.fact_id.map(|i| i.to_string()),
             outcome = e.outcome,
         );
+        pvlt_server::telemetry::engine_operation(e.action.name(), e.outcome);
     }
 }
 
@@ -74,15 +75,27 @@ const USAGE: &str = "usage:
 settings are read from the environment (docs/RUNNING.md)";
 
 fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .with_writer(std::io::stderr)
-        .with_ansi(false)
-        .init();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Only the server exports telemetry; the one-shot commands log to stderr as they always did. Set up before
+    // the async runtime exists: the OTLP exporters build a blocking HTTP client.
+    let telemetry_config = if args.len() == 1 && args.first().map(String::as_str) == Some("serve") {
+        match Env::from_process().telemetry() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        TelemetryConfig::default()
+    };
+    let telemetry = match pvlt_server::telemetry::init(&telemetry_config) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(r) => r,
         Err(e) => {
@@ -149,6 +162,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Flush buffered spans, metrics and logs once the server has stopped, outside the runtime.
+    if let Some(t) = telemetry {
+        t.shutdown();
+    }
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
@@ -886,6 +903,12 @@ async fn run() -> Result<(), String> {
         );
     }
 
+    // Reported at every metrics collection while export is on; kept until the server stops.
+    let _sealed_gauge = {
+        let app = Arc::clone(&app);
+        telemetry::sealed_gauge(move || app.engine.keyring().is_sealed())
+    };
+
     let (stop_tx, stop_rx) = watch::channel(false);
     let mut tasks = Vec::new();
 
@@ -904,13 +927,13 @@ async fn run() -> Result<(), String> {
         tasks.push(tokio::spawn(serve(
             data,
             Transport::Tls(acceptor.clone()),
-            routes::data_router(Arc::clone(&app)),
+            telemetry::instrument_router(routes::data_router(Arc::clone(&app))),
             stop_rx.clone(),
         )));
         tasks.push(tokio::spawn(serve(
             admin_listener,
             Transport::Tls(acceptor),
-            admin::router(Arc::clone(&app)),
+            telemetry::instrument_router(admin::router(Arc::clone(&app))),
             stop_rx.clone(),
         )));
     }
@@ -920,7 +943,9 @@ async fn run() -> Result<(), String> {
             .await
             .map_err(|e| format!("cannot listen on {addr}: {e}"))?;
         tracing::warn!(%addr, "PLAINTEXT listener (data and admin routes): development only");
-        let both = routes::data_router(Arc::clone(&app)).merge(admin::router(Arc::clone(&app)));
+        let both = telemetry::instrument_router(
+            routes::data_router(Arc::clone(&app)).merge(admin::router(Arc::clone(&app))),
+        );
         tasks.push(tokio::spawn(serve(
             l,
             Transport::Plain,
