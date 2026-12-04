@@ -1,3 +1,5 @@
+![PVLT](.github/banner.png)
+
 # pvlt
 
 A PII vault in Rust. Personal data is stored as ciphertext in ordinary S3-compatible buckets, with the wrapped
