@@ -193,6 +193,14 @@ impl ObjectStore for Bucket {
             .map_err(err)
     }
 
+    /// The bucket copies the object itself, so its bytes never pass through the vault however large it is.
+    async fn copy_path(&self, from: &str, to: &str) -> Result<(), ObjectError> {
+        self.inner
+            .copy(&Path::from(from), &Path::from(to))
+            .await
+            .map_err(err)
+    }
+
     async fn presign_put(
         &self,
         path: &str,

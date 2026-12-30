@@ -663,3 +663,18 @@ async fn a_restored_backup_re_shreds_a_blob_too() {
         .unwrap();
     assert_eq!(bundle.fact.state, pvlt_core::store::State::Shredded);
 }
+
+#[tokio::test]
+async fn a_blob_subject_has_the_same_limit_as_a_facts_subject() {
+    let e = engine().await;
+    let (fits, long) = ("s".repeat(256), "s".repeat(257));
+    e.create_blob(WHO, &domain(), &request(&fits, 10))
+        .await
+        .unwrap();
+    assert_eq!(
+        e.create_blob(WHO, &domain(), &request(&long, 10))
+            .await
+            .unwrap_err(),
+        VaultError::Invalid("subject too long")
+    );
+}

@@ -72,7 +72,23 @@ export class PvltClient {
 
   async #headers(extra: Record<string, string> = {}): Promise<Record<string, string>> {
     const token = typeof this.#token === "function" ? await this.#token() : this.#token;
+    // `fetch` refuses a bad header with an error that quotes the whole value, so check first and quote nothing.
+    if (typeof token !== "string" || !/^[!-~]+$/.test(token)) {
+      throw new PvltError("the token is empty or has a character a token cannot have");
+    }
     return { Authorization: `Bearer ${token}`, ...extra };
+  }
+
+  /**
+   * The address of a transfer that goes through the vault. The URL comes from a response and the request carries the
+   * token, so it must start with `/`, which ends the host: `@evil.example/x` or `.evil.example/x` glued to the base would
+   * be another host.
+   */
+  #vaultUrl(transfer: { url: string; via: string }): string {
+    if (transfer.via === "vault" && typeof transfer.url === "string" && transfer.url.startsWith("/")) {
+      return this.#base + transfer.url;
+    }
+    throw new PvltError("the vault gave a transfer address that is not its own");
   }
 
   async #json<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -161,7 +177,7 @@ export class PvltClient {
       const res = await this.#fetch(ticket.upload.url, { method: "PUT", body: object });
       if (!res.ok) throw new ApiError(res.status, "upload_failed", "the bucket refused the upload");
     } else {
-      const res = await this.#fetch(this.#base + ticket.upload.url, {
+      const res = await this.#fetch(this.#vaultUrl(ticket.upload), {
         method: "PUT",
         headers: await this.#headers(),
         body: object,
@@ -178,7 +194,7 @@ export class PvltClient {
     const res =
       access.download.via === "bucket"
         ? await this.#fetch(access.download.url)
-        : await this.#fetch(this.#base + access.download.url, { headers: await this.#headers() });
+        : await this.#fetch(this.#vaultUrl(access.download), { headers: await this.#headers() });
     if (!res.ok || !res.body) throw new ApiError(res.status, "download_failed", "could not download the object");
     const out: Uint8Array[] = [];
     const source = res.body as unknown as AsyncIterable<Uint8Array>;

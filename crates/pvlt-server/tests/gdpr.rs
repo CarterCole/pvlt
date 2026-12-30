@@ -459,7 +459,7 @@ async fn export_and_the_admin_inventory_can_each_be_turned_off() {
 #[tokio::test]
 async fn a_bad_body_or_subject_is_refused_without_echoing_it() {
     let r = rig(GdprMode::on()).await;
-    let long = "u".repeat(257);
+    let long = "u".repeat(1025);
     let (status, _, text) = call(
         &r.admin,
         "/v2/admin/subject/facts",
