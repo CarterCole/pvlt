@@ -53,6 +53,16 @@ class VaultError(Exception):
         return self.code == "shredded"
 
 
+def _checked_token(token: str) -> str:
+    """Returns the token if it can be sent in a header, and otherwise raises without quoting it.
+
+    ``http.client`` refuses a bad header with an error that holds the whole value, and callers log errors. The
+    usual cause is a trailing newline from a secret file."""
+    if not isinstance(token, str) or not token or not all("!" <= c <= "~" for c in token):
+        raise ValueError("the token is empty or has a space, newline or other character a token cannot have")
+    return token
+
+
 def _context(ca_bundle: Optional[str]) -> ssl.SSLContext:
     ctx = ssl.create_default_context(cafile=ca_bundle or os.environ.get("PVLT_CA_BUNDLE") or None)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -85,8 +95,9 @@ class _Http:
             res = conn.getresponse()
             data = res.read()
             return res.status, {k.lower(): v for k, v in res.getheaders()}, data
-        except (OSError, http.client.HTTPException) as e:
-            # Never include the exception text: a library message can quote a URL, and URLs can hold ids.
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            # Never include the exception text: a library message can quote a URL, which can hold ids, or a whole
+            # header, which can hold the token.
             raise VaultError(0, "unavailable", f"could not reach the vault ({type(e).__name__})") from None
         finally:
             conn.close()
@@ -109,7 +120,7 @@ class CompatClient:
         if not token:
             raise ValueError("a token is required")
         self._http = _Http(url, ca_bundle, timeout)
-        self._token = token
+        self._token = _checked_token(token)
 
     def _headers(self, json_body: bool = False) -> dict:
         h = {"X-OPV-GRANT-TOKEN": self._token}
@@ -153,6 +164,11 @@ def _compat() -> Optional[CompatClient]:
     token = os.environ.get("OPV_GRANT_TOKEN")
     if not token:
         log.warning("OPV_GRANT_TOKEN not set. Cannot reach the vault.")
+        return None
+    try:
+        _checked_token(token)
+    except ValueError as e:
+        log.error("OPV_GRANT_TOKEN cannot be used: %s", e)
         return None
     return CompatClient(os.environ.get("OPV_URL", "https://pvlt:8443"), token)
 
@@ -218,7 +234,7 @@ class V2Client:
 
     def _headers(self, json_body: bool = False) -> dict:
         token = self._token() if callable(self._token) else self._token
-        h = {"Authorization": f"Bearer {token}"}
+        h = {"Authorization": f"Bearer {_checked_token(token)}"}
         if json_body:
             h["Content-Type"] = "application/json"
         return h

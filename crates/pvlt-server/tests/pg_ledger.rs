@@ -733,3 +733,177 @@ async fn an_export_loads_into_an_empty_key_store_unchanged_and_never_into_a_used
     fresh.finish().await;
     r.db.finish().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PVLT_TEST_DATABASE_URL; run scripts/test-db.sh start"]
+async fn blobs_filed_under_a_subject_longer_than_today_allows_can_still_be_erased() {
+    // Blobs used to be accepted under subjects of up to 1024 bytes. Put one there the way the old code did.
+    let r = rig().await;
+    let long = "s".repeat(300);
+    let old = create(&r.engine, "short", "kyc", SECRET).await;
+    let hmac = r.engine.subject_hmac(&DOMAIN, &long).await.unwrap();
+    let mut tx = r.db.pool().begin().await.unwrap();
+    for sql in [
+        "INSERT INTO subject_keys SELECT (jsonb_populate_record(k, jsonb_build_object('subject_hmac', $1))).* \
+         FROM subject_keys k WHERE $1::bytea IS NOT NULL",
+        "UPDATE facts SET subject_hmac = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(hmac.as_slice())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let (_, listed) = r.engine.subject_facts(&DOMAIN, &long).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    r.engine
+        .shred_subject(WHO, &DOMAIN, &long, Reason::SubjectRequest)
+        .await
+        .unwrap();
+    assert_eq!(read(&r.engine, &old).await, Err(VaultError::Shredded));
+    r.db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PVLT_TEST_DATABASE_URL; run scripts/test-db.sh start"]
+async fn a_hold_set_while_a_subject_or_domain_shred_is_running_stops_it() {
+    let w = World::new().await;
+    for (n, whole_domain) in [(1u8, false), (2, true)] {
+        let seed = w.domain(n).await;
+        let alice = w.person(&seed, "alice").await;
+        let (f, _) = fact(&seed, &alice, u32::from(n));
+        w.store().insert_fact(&f).await.unwrap();
+        let d = seed.domain_id;
+        // The hold is written but not committed when the shred looks at the fact.
+        let mut tx = w.db.pool().begin().await.unwrap();
+        sqlx::query("UPDATE facts SET legal_hold = true WHERE fact_id = $1")
+            .bind(f.fact_id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let store = w.store().clone();
+        let plan = if whole_domain {
+            ShredPlan::Domain
+        } else {
+            ShredPlan::Subject {
+                subject_hmac: alice.hmac,
+                versions: vec![1],
+            }
+        };
+        let shred =
+            tokio::spawn(async move { store.apply_shred(&d, &plan, &append(0, [0; 32], 1)).await });
+        wait_for_a_blocked_query(&w).await;
+        tx.commit().await.unwrap();
+        assert_eq!(shred.await.unwrap(), Err(StoreError::LegalHold));
+        let rec = w.store().fact_for_read(&d, &f.fact_id).await.unwrap().fact;
+        assert_eq!((rec.state, rec.fact.legal_hold), (State::Active, true));
+    }
+    w.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PVLT_TEST_DATABASE_URL; run scripts/test-db.sh start"]
+async fn a_hold_waits_for_a_shred_that_has_started() {
+    let w = World::new().await;
+    let seed = w.domain(1).await;
+    let alice = w.person(&seed, "alice").await;
+    let (f, _) = fact(&seed, &alice, 1);
+    w.store().insert_fact(&f).await.unwrap();
+    let d = seed.domain_id;
+    // What every shred does first.
+    let mut tx = w.db.pool().begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM domains WHERE domain_id = $1 FOR UPDATE")
+        .bind(d.as_slice())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let store = w.store().clone();
+    let hold = tokio::spawn(async move { store.set_legal_hold(&d, &f.fact_id, true).await });
+    wait_for_a_blocked_query(&w).await;
+    assert!(!hold.is_finished());
+    tx.commit().await.unwrap();
+    hold.await.unwrap().unwrap();
+    w.finish().await;
+}
+
+/// Waits until some query on this test's database is waiting for a lock.
+async fn wait_for_a_blocked_query(w: &World) {
+    common::within(async {
+        loop {
+            let n: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(w.db.pool())
+            .await
+            .unwrap();
+            if n > 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+}
+
+/// Copies the signed ledger checkpoints of `from` into `to`.
+async fn copy_checkpoints(from: &PgEngine, to: &MemObjectStore) -> Vec<String> {
+    let mut paths = Vec::new();
+    for (path, _) in from
+        .objects()
+        .list_prefix("checkpoints/ledger/")
+        .await
+        .unwrap()
+    {
+        let bytes = from.objects().get_path(&path).await.unwrap().unwrap();
+        to.put_path(&path, bytes).await.unwrap();
+        paths.push(path);
+    }
+    paths
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PVLT_TEST_DATABASE_URL; run scripts/test-db.sh start"]
+async fn a_ledger_rolled_back_with_the_key_store_is_caught_by_its_checkpoint() {
+    let lost = |r: Result<_, VaultError>| match r {
+        Err(VaultError::Integrity(why)) => assert!(why.contains("lost entries"), "{why}"),
+        other => panic!("{other:?}"),
+    };
+    let r = rig().await;
+    let before = r.backup().await;
+    create(&r.engine, "alice", "kyc", SECRET).await;
+    let with_alice = r.backup().await;
+    r.engine
+        .shred_subject(WHO, &DOMAIN, "alice", Reason::SubjectRequest)
+        .await
+        .unwrap();
+    r.engine.write_checkpoints(&[0; 32]).await.unwrap();
+
+    // Both the database and the ledger are from before the shred, so they agree. Only the checkpoint knows.
+    for old in [&before, &with_alice] {
+        let data = old.1.snapshot();
+        assert_eq!(copy_checkpoints(&r.engine, &data).await.len(), 1);
+        let e = pg_engine(old.0.store.clone(), data, &r.config, &r.shares).await;
+        lost(e.reconcile().await);
+    }
+
+    // With the ledger intact the same restore replays the shred, and the checkpoint is satisfied.
+    let e = r.restored(&with_alice).await;
+    copy_checkpoints(&r.engine, e.objects()).await;
+    assert_eq!(e.reconcile().await.unwrap().replayed, 1);
+
+    // A checkpoint that was altered is not trusted, and does not pass for a missing one.
+    let path = copy_checkpoints(&r.engine, e.objects()).await.remove(0);
+    let mut bytes = e.objects().get_path(&path).await.unwrap().unwrap();
+    let at = bytes.windows(6).position(|w| w == b"\"seq\":").unwrap() + 6;
+    bytes[at] = b'7';
+    e.objects().put_path(&path, bytes).await.unwrap();
+    assert_eq!(
+        e.reconcile().await.unwrap_err(),
+        VaultError::Integrity("a ledger checkpoint failed verification")
+    );
+    r.db.finish().await;
+    before.0.finish().await;
+    with_alice.0.finish().await;
+}

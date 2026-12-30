@@ -1094,7 +1094,7 @@ impl KeyStore for PgStore {
                 }
                 let facts = sqlx::query(
                     "SELECT object_id, legal_hold FROM facts \
-                     WHERE domain_id = $1 AND subject_hmac = $2 AND state = 'active'",
+                     WHERE domain_id = $1 AND subject_hmac = $2 AND state = 'active' FOR UPDATE",
                 )
                 .bind(domain_id.as_slice())
                 .bind(subject_hmac.as_slice())
@@ -1126,7 +1126,8 @@ impl KeyStore for PgStore {
                     return Err(StoreError::Conflict("domain is already shredded"));
                 }
                 let facts = sqlx::query(
-                    "SELECT object_id, legal_hold FROM facts WHERE domain_id = $1 AND state = 'active'",
+                    "SELECT object_id, legal_hold FROM facts \
+                     WHERE domain_id = $1 AND state = 'active' FOR UPDATE",
                 )
                 .bind(domain_id.as_slice())
                 .fetch_all(&mut *tx)
@@ -1342,15 +1343,25 @@ impl KeyStore for PgStore {
         fact_id: &FactId,
         hold: bool,
     ) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await.map_err(backend)?;
+        // Every shred takes this row FOR UPDATE first, so a hold and a shred of the same domain take turns. A
+        // hold that is reported as set is therefore seen by any shred that has not finished, and one that loses
+        // to a shred finds the fact gone and says so.
+        sqlx::query("SELECT 1 FROM domains WHERE domain_id = $1 FOR SHARE")
+            .bind(domain_id.as_slice())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(backend)?;
         let done = sqlx::query(
             "UPDATE facts SET legal_hold = $3 WHERE domain_id = $1 AND fact_id = $2 AND state = 'active'",
         )
         .bind(domain_id.as_slice())
         .bind(fact_id)
         .bind(hold)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(backend)?;
+        tx.commit().await.map_err(backend)?;
         if done.rows_affected() == 1 {
             return Ok(());
         }

@@ -221,7 +221,11 @@ Every shred writes one signed entry to the ledger in the same database transacti
 copies it to the ledger bucket, and only then reports success. On start the server compares the bucket's ledger
 with the key store's, verifies every signature and link, and **replays** what the key store lacks, before any
 listener opens. So restoring an older database re-shreds everything erased since the backup. An entry the bucket
-has but cannot be verified, a fork, or a published entry that went missing stops the server.
+has but cannot be verified, a fork, or a published entry that went missing stops the server. So does a ledger that is
+shorter than one of its signed checkpoints (`checkpoints/ledger/`), which is how rolling back the key store **and** the
+ledger is caught. There is no override: put the missing `ledger/` files back in the bucket, from its versioning or a
+copy, and start again. Someone who can delete the checkpoints as well can still hide the loss, so give the ledger
+bucket versioning or object lock.
 
 What it does not protect against: copies of the *data bucket's* ciphertext are harmless (the keys are gone), but a
 copy of the key store from before a shred still holds the key until it is replayed or scrubbed.
@@ -309,7 +313,7 @@ them unless asked to.
    (a presigned bucket URL, or `/v2/blobs/{id}/object` on the vault if the bucket cannot presign). The address names
    a staging object, not the one readers get.
 2. The client encrypts with the key (`clients/typescript`) and `PUT`s the object.
-3. `POST /v2/blobs/{id}/complete`: the vault copies the staging object to the blob's own object, checks the copy's exact
+3. `POST /v2/blobs/{id}/complete`: the vault has the bucket copy the staging object to the blob's own object, checks the copy's exact
    size and its header's key commitment (it does not read the chunks), and the blob becomes readable. An upload
    address stays valid until it expires, but it can only ever write the staging object again, so nothing uploaded
    after completion reaches a reader. Complete within `PVLT_SWEEP_GRACE_SECS` of the upload, or the sweeper may

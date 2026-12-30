@@ -513,6 +513,17 @@ async fn a_shred_whose_bucket_write_failed_is_applied_reported_and_published_lat
     // ...and the bucket does not have it yet, so readiness says the ledger is out of step.
     assert!(ledger_files(&r.engine).await.is_empty());
     assert!(!r.engine.ledger_in_sync().await.unwrap());
+    // A checkpoint must not vouch for it either: were this database lost now, the server could never start again.
+    let vouched = async || {
+        r.engine.write_checkpoints(&[0; 32]).await.unwrap();
+        r.engine
+            .objects()
+            .list_prefix("checkpoints/ledger/")
+            .await
+            .unwrap()
+            .len()
+    };
+    assert_eq!(vouched().await, 0);
 
     r.engine
         .objects()
@@ -520,6 +531,7 @@ async fn a_shred_whose_bucket_write_failed_is_applied_reported_and_published_lat
         .store(false, Ordering::SeqCst);
     let report = r.engine.reconcile().await.unwrap();
     assert_eq!(report.republished, 1);
+    assert_eq!(vouched().await, 1);
     assert_eq!(ledger_files(&r.engine).await.len(), 1);
     assert!(r.engine.ledger_in_sync().await.unwrap());
 }
