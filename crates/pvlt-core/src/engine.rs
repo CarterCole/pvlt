@@ -72,8 +72,11 @@ pub struct FactMeta {
 /// Longest fact type slug, in bytes.
 pub const MAX_FACT_TYPE_LEN: usize = 64;
 
-/// The longest subject, in bytes. Subjects are opaque ids like `user:123`; this only stops abuse.
+/// The longest subject a new fact or blob may have, in bytes. Subjects are opaque ids like `user:123`; this only
+/// stops abuse.
 pub const MAX_SUBJECT_LEN: usize = 256;
+
+const LEDGER_SHORT: &str = "the ledger is shorter than a signed checkpoint: it lost entries";
 
 /// The most facts [`Engine::subject_facts`] lists for one subject.
 pub const MAX_SUBJECT_FACTS: u32 = 10_000;
@@ -602,8 +605,10 @@ impl<K: KeyStore, O: ObjectStore, A: Auditor> Engine<K, O, A> {
         domain_id: &Id,
         subject: &str,
     ) -> Result<([u8; 32], Vec<SubjectFact>), VaultError> {
-        if subject.is_empty() || subject.len() > MAX_SUBJECT_LEN {
-            return Err(VaultError::Invalid("subject is empty or too long"));
+        // No MAX_SUBJECT_LEN here: blobs were once accepted under longer subjects, and whatever was filed must stay
+        // possible to list and erase. The blinding below refuses what the format could never have stored.
+        if subject.is_empty() {
+            return Err(VaultError::Invalid("subject is empty"));
         }
         let hmac = self.subject_hmac(domain_id, subject).await?;
         let facts = self
@@ -794,8 +799,10 @@ impl<K: KeyStore, O: ObjectStore, A: Auditor> Engine<K, O, A> {
     ) -> Result<ShredSubject, VaultError> {
         let caller = caller.into();
         let principal = caller.principal;
-        if subject.is_empty() || subject.len() > MAX_SUBJECT_LEN {
-            return Err(VaultError::Invalid("subject is empty or too long"));
+        // No MAX_SUBJECT_LEN here: blobs were once accepted under longer subjects, and whatever was filed must stay
+        // possible to list and erase. The blinding below refuses what the format could never have stored.
+        if subject.is_empty() {
+            return Err(VaultError::Invalid("subject is empty"));
         }
         let result = self
             .run_shred(domain_id, reason, Target::Subject(subject))
@@ -1187,6 +1194,9 @@ impl<K: KeyStore, O: ObjectStore, A: Auditor> Engine<K, O, A> {
         domain_id: &Id,
         report: &mut ReconcileReport,
     ) -> Result<(), VaultError> {
+        // Checkpoints before the ledger: another server may be appending, and a checkpoint is written after the
+        // entry it names, so everything read here is in the ledger read below.
+        let checkpoints = self.ledger_checkpoints(domain_id).await?;
         let db = self.store.ledger_records(domain_id, 0).await?;
         let files = self
             .objects
@@ -1199,7 +1209,10 @@ impl<K: KeyStore, O: ObjectStore, A: Auditor> Engine<K, O, A> {
             .collect();
         seqs.sort_unstable();
         if db.is_empty() && seqs.is_empty() {
-            return Ok(());
+            if checkpoints.is_empty() {
+                return Ok(());
+            }
+            return Err(VaultError::Integrity(LEDGER_SHORT));
         }
         let sign_key = self
             .store
@@ -1231,6 +1244,25 @@ impl<K: KeyStore, O: ObjectStore, A: Auditor> Engine<K, O, A> {
             }
             prev = hash;
             bucket.push((entry, hash, line));
+        }
+
+        // The ledger must still hold every entry a signed checkpoint names. Without this, a key store and a
+        // ledger bucket that were both rolled back agree with each other, and what was shredded is readable.
+        for (seq, head) in &checkpoints {
+            let at = usize::try_from(*seq).unwrap_or(usize::MAX);
+            let hash = bucket
+                .get(at)
+                .map(|(_, hash, _)| hash)
+                .or_else(|| db.get(at).map(|r| &r.hash));
+            match hash {
+                Some(hash) if hash == head => {}
+                Some(_) => {
+                    return Err(VaultError::Integrity(
+                        "a ledger checkpoint disagrees with the ledger",
+                    ));
+                }
+                None => return Err(VaultError::Integrity(LEDGER_SHORT)),
+            }
         }
 
         // The key store's entries must be the same entries.
@@ -1294,6 +1326,46 @@ impl<K: KeyStore, O: ObjectStore, A: Auditor> Engine<K, O, A> {
             }
         }
         Ok(())
+    }
+
+    /// The sequence number and head hash of every signed ledger checkpoint in the bucket, each one verified.
+    async fn ledger_checkpoints(&self, domain_id: &Id) -> Result<Vec<(u64, [u8; 32])>, VaultError> {
+        let files = self
+            .objects
+            .list_prefix(&audit_log::checkpoint_prefix(
+                CheckpointLog::Ledger.name(),
+                domain_id,
+            ))
+            .await
+            .map_err(object_error)?;
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let key = self
+            .store
+            .sign_key(domain_id, SignPurpose::Checkpoint)
+            .await?
+            .ok_or(VaultError::Integrity(
+                "ledger checkpoints exist but the domain has no checkpoint key",
+            ))?;
+        let mut out = Vec::with_capacity(files.len());
+        for (path, _) in &files {
+            let bytes = self
+                .objects
+                .get_path(path)
+                .await
+                .map_err(object_error)?
+                .ok_or(VaultError::Integrity(
+                    "a ledger checkpoint vanished while it was read",
+                ))?;
+            let cp = audit_log::verify_checkpoint_file(&key.public_key, &bytes)
+                .map_err(|_| VaultError::Integrity("a ledger checkpoint failed verification"))?;
+            out.push(
+                audit_log::checkpoint_head(&cp, CheckpointLog::Ledger, domain_id)
+                    .ok_or(VaultError::Integrity("a ledger checkpoint is malformed"))?,
+            );
+        }
+        Ok(out)
     }
 
     /// For `/readyz`: whether every domain's key-store ledger head is the bucket's head. Reads at most two
@@ -1633,6 +1705,18 @@ impl<K: KeyStore, O: ObjectStore, A: Auditor> Engine<K, O, A> {
                     CheckpointLog::Ledger => self.store.ledger_head(&domain_id).await?,
                 };
                 let Some(head) = head else { continue };
+                // A ledger checkpoint promises that the bucket has the entry, and the server refuses to start
+                // when that turns out false. So an entry still waiting to be published is not vouched for yet.
+                if log == CheckpointLog::Ledger
+                    && !self
+                        .store
+                        .ledger_records(&domain_id, head.seq)
+                        .await?
+                        .first()
+                        .is_some_and(|r| r.published && r.hash == head.hash)
+                {
+                    continue;
+                }
                 let slot = (domain_id, u8::from(log == CheckpointLog::Ledger));
                 let due = {
                     let seen = self
@@ -1737,18 +1821,9 @@ impl<K: KeyStore, O: ObjectStore, A: Auditor> Engine<K, O, A> {
                 let Ok(cp) = audit_log::verify_checkpoint_file(&key.public_key, &bytes) else {
                     return Ok(tampered(0, 0, "a checkpoint failed verification"));
                 };
-                let ok = cp.get("log").and_then(|v| v.as_str()) == Some("audit")
-                    && cp.get("domain_id").and_then(|v| v.as_str())
-                        == Some(hex::encode(domain_id).as_str());
-                let seq = cp.get("seq").and_then(serde_json::Value::as_u64);
-                let head: Option<[u8; 32]> = cp
-                    .get("head")
-                    .and_then(|v| v.as_str())
-                    .and_then(|h| hex::decode(h).ok())
-                    .and_then(|v| v.try_into().ok());
-                match (ok, seq, head) {
-                    (true, Some(seq), Some(head)) => checkpoints.push((seq, head)),
-                    _ => return Ok(tampered(0, 0, "a checkpoint is malformed")),
+                match audit_log::checkpoint_head(&cp, CheckpointLog::Audit, domain_id) {
+                    Some(named) => checkpoints.push(named),
+                    None => return Ok(tampered(0, 0, "a checkpoint is malformed")),
                 }
             }
             for (path, _) in &ack_files {
@@ -2073,6 +2148,9 @@ impl<K: KeyStore, O: ObjectStore, A: Auditor> Engine<K, O, A> {
     ) -> Result<(BlobTicket, [u8; 32]), VaultError> {
         if request.scope.is_empty() || request.subject.is_some_and(str::is_empty) {
             return Err(VaultError::Invalid("scope or subject is empty"));
+        }
+        if request.subject.is_some_and(|s| s.len() > MAX_SUBJECT_LEN) {
+            return Err(VaultError::Invalid("subject too long"));
         }
         let type_len = request.fact_type.len();
         if type_len == 0 || type_len > MAX_FACT_TYPE_LEN {

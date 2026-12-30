@@ -823,7 +823,7 @@ async fn compat_subjects_may_be_colon_ids_with_a_length_cap_and_one_subject_shre
     let (status, ..) = admin_post(
         &r,
         "/v2/admin/shred/subject",
-        json!({"subject": "u".repeat(257)}),
+        json!({"subject": "u".repeat(1025)}),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

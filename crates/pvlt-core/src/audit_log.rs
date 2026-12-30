@@ -380,6 +380,17 @@ pub fn verify_checkpoint_file(public_key: &[u8; 32], bytes: &[u8]) -> Result<Val
     Ok(cp.clone())
 }
 
+/// The sequence number and head hash a verified checkpoint body names, or `None` if it is malformed or is about
+/// another log or domain.
+pub fn checkpoint_head(cp: &Value, log: CheckpointLog, domain_id: &Id) -> Option<(u64, [u8; 32])> {
+    let text = |name: &str| cp.get(name).and_then(Value::as_str);
+    if text("log")? != log.name() || text("domain_id")? != hex::encode(domain_id) {
+        return None;
+    }
+    let head = hex::decode(text("head")?).ok()?.try_into().ok()?;
+    Some((cp.get("seq")?.as_u64()?, head))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(

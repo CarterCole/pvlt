@@ -106,6 +106,15 @@ async fn behaves_like_a_bucket(bucket: &Bucket) {
     bucket.delete_path(&ledger(0)).await.unwrap();
     assert_eq!(bucket.get_path(&ledger(0)).await.unwrap(), None);
 
+    // A copy replaces what is there and leaves the source; copying nothing is an error.
+    bucket
+        .copy_path(&b.path(), &other_domain.path())
+        .await
+        .unwrap();
+    assert_eq!(bucket.get(&b).await.unwrap(), Some(vec![4]));
+    assert_eq!(bucket.get(&other_domain).await.unwrap(), Some(vec![4]));
+    assert!(bucket.copy_path(&a.path(), &b.path()).await.is_err());
+
     // Size and ranges, without reading the whole object.
     let big: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
     let k = key(1, 9);
@@ -291,5 +300,46 @@ async fn the_engine_works_over_a_directory_bucket_and_a_shred_leaves_nothing_in_
     assert_eq!(
         engine.read_fact("t", &domain, &fact_id).await.map(|_| ()),
         Err(VaultError::Shredded)
+    );
+}
+
+#[tokio::test]
+async fn copying_an_object_in_s3_is_done_by_the_bucket_and_never_reads_it() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+            head.push(byte[0]);
+        }
+        let body = "<CopyObjectResult><ETag>\"e\"</ETag></CopyObjectResult>";
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nETag: \"e\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        String::from_utf8(head).unwrap().to_ascii_lowercase()
+    });
+    let bucket = Bucket::s3(&S3Config {
+        bucket: "b".into(),
+        region: "us-east-1".into(),
+        endpoint: Some(endpoint),
+        access_key_id: "id".into(),
+        secret_access_key: "secret".into(),
+        allow_http: true,
+        path_style: true,
+    })
+    .unwrap();
+    bucket.copy_path("v1/from", "v1/to").await.unwrap();
+    // The first and only request is the copy, not a GET of the source.
+    let request = server.join().unwrap();
+    assert!(request.starts_with("put /b/v1/to"), "{request}");
+    assert!(
+        request.contains("x-amz-copy-source: b/v1/from"),
+        "{request}"
     );
 }

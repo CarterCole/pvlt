@@ -131,6 +131,31 @@ class StubTests(unittest.TestCase):
         self.assertEqual([h["Authorization"] for _, _, h, _ in Stub.seen], ["Bearer t1", "Bearer t2", "Bearer t3", "Bearer t4", "Bearer t5"])
         self.assertEqual(json.loads(Stub.seen[0][3]), {"type": "identity", "scope": "s", "value": "v", "subject": "u", "retain_days": 30})
 
+    def test_a_token_that_cannot_be_a_header_is_refused_without_being_quoted(self):
+        for bad in ("very-secret-token\n", "very-secret\r\nX-Evil: 1", "very-secret\x00", "very-secret\u2026", "very-secret x"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError) as e:
+                    pv.CompatClient(self.url, bad)
+                self.assertNotIn("very-secret", repr(e.exception))
+                for source in (bad, lambda: bad):
+                    with self.assertRaises(ValueError) as e:
+                        pv.V2Client(self.url, source).read_fact("x")
+                    self.assertNotIn("very-secret", repr(e.exception))
+        self.assertEqual(Stub.seen, [])
+
+    def test_the_async_functions_do_not_log_a_bad_token(self):
+        old = {k: os.environ.get(k) for k in ("OPV_URL", "OPV_GRANT_TOKEN")}
+        os.environ.update(OPV_URL=self.url, OPV_GRANT_TOKEN="very-secret-token\n")
+        try:
+            with self.assertLogs("pvlt", "ERROR") as logs:
+                self.assertIsNone(asyncio.run(pv.get_pii_fact("x")))
+                self.assertIsNone(asyncio.run(pv.store_pii_fact("ascii", "s", "v")))
+                self.assertFalse(asyncio.run(pv.delete_pii_fact("x")))
+            self.assertNotIn("very-secret", "".join(logs.output))
+        finally:
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
     def test_a_connection_failure_is_a_vault_error_with_no_detail(self):
         c = pv.CompatClient("http://127.0.0.1:1", "tok", timeout=2)
         with self.assertRaises(pv.VaultError) as e:
