@@ -2860,7 +2860,7 @@ dependencies = [
 
 [[package]]
 name = "pvlt-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "argon2",
  "blahaj",
@@ -2881,7 +2881,7 @@ dependencies = [
 
 [[package]]
 name = "pvlt-format"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "aes-gcm",
  "aes-gcm-siv",
@@ -2901,7 +2901,7 @@ dependencies = [
 
 [[package]]
 name = "pvlt-mem"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "libc",
  "zeroize",
@@ -2909,7 +2909,7 @@ dependencies = [
 
 [[package]]
 name = "pvlt-policy"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "pvlt-format",
  "serde",
@@ -2919,7 +2919,7 @@ dependencies = [
 
 [[package]]
 name = "pvlt-server"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "age",
  "aws-config",
